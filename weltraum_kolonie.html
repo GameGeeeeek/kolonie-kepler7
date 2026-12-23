@@ -4712,6 +4712,21 @@
               <button id="logoutAllBtn"><i class="ti ti-logout" aria-hidden="true" style="margin-right:4px;"></i>Jetzt überall abmelden</button>
             </div>
           </div>
+          <details id="deleteOwnAccount" style="margin-top:16px; border-top:1px solid #ffffff24; padding:12px 0;">
+            <summary style="cursor:pointer; color:#f0997b;">Konto löschen</summary>
+            <form id="deleteOwnForm" style="display:grid; gap:10px; margin-top:12px; max-width:32rem;">
+              <strong id="deleteOwnName" translate="no" style="overflow-wrap:anywhere;"></strong>
+              <div class="bmeta">Du wirst sofort abgemeldet. Nach sieben Tagen werden Konto und Spielstand endgültig gelöscht. Chat und Feedback bleiben anonymisiert. Bis zum Ablauf der Frist kann der Betreiber die Löschung zurücknehmen.</div>
+              <label for="deleteOwnPassword">Aktuelles Passwort</label>
+              <input id="deleteOwnPassword" type="password" autocomplete="current-password" required style="width:100%; min-width:0; box-sizing:border-box;"/>
+              <label style="display:flex; align-items:start; gap:8px;"><input type="checkbox" required id="deleteOwnConfirm" style="width:auto;"/><span>Ich möchte dieses Konto samt Spielstand löschen.</span></label>
+              <div id="deleteOwnError" role="alert" style="color:#f0997b;"></div>
+              <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                <button type="button" id="deleteOwnCancel">Abbrechen</button>
+                <button type="submit" id="deleteOwnSubmit" style="color:#f0997b;" disabled>Löschung vormerken</button>
+              </div>
+            </form>
+          </details>
         </div>
 <div class="section-title" style="margin-top:1.5rem;"><i class="ti ti-users" aria-hidden="true"></i>Freunde einladen</div>
         <div class="bmeta" style="margin-bottom:8px;">Teile deinen Einladungs-Link - klickt ein neuer Spieler darauf und registriert sich, wird der Bonus automatisch eingelöst. Bekommt ihr beide einen Bonus - nur mit eigenem Server verfügbar.</div>
@@ -5302,7 +5317,7 @@ async function k7LoadEnglishCatalogue(url) {
     return {};
   } finally { clearTimeout(timer); }
 }
-const K7_TRANSLATIONS = K7_LANGUAGE === "en" ? await k7LoadEnglishCatalogue("kepler-english.json?v=03dc845ae2c6e41c") : {};
+const K7_TRANSLATIONS = K7_LANGUAGE === "en" ? await k7LoadEnglishCatalogue("kepler-english.json?v=6886bbf70e72bc98") : {};
 const K7_TRANSLATION_PATTERNS = [
   [/^Benötigt (.+)$/, requirement => 'Requires ' + k7InlineTranslation(requirement)],
   [/^Benötigt: (.+)$/, requirement => 'Requires: ' + k7InlineTranslation(requirement)],
@@ -59575,6 +59590,7 @@ async function claimPendingRewards(){
     const sub = document.getElementById('conflictOverlaySub');
     const SUBS = {
       superseded: 'Du spielst gerade auf einem anderen Gerät weiter',
+      loeschung: k7t('Dein Konto ist zur Löschung vorgemerkt'),
       logoutall: 'Alle Sitzungen wurden auf deinen Wunsch beendet',
       conflict: 'Du bist gerade auf einem anderen Gerät aktiv',
       zweitfenster: 'Das Spiel läuft in einem anderen Fenster weiter'
@@ -78925,6 +78941,7 @@ function sekSternUse(key, x, y, k, unentdeckt){
     if (tab === 'hilfe') renderHelpBox();
     if (tab === 'galaxie'){ loadLeaderboard(); loadGlobalChat(); renderTacticalTrial(); }
     if (tab === 'berichte'){ loadNotificationEvents(); if (myAllianceTag() && useBackend()) loadSharedIntel().then(() => { lastIntelSig = null; renderIntelBox(); }); }
+    if (tab !== 'einstellungen') document.getElementById('deleteOwnAccount').open = false;
     if (tab === 'einstellungen'){ loadNotificationPrefs(); renderPushStatus(); ladePatenschaft(); }
     if (tab === 'allianz'){ syncOwnAllianceRole(); loadAlliances(); loadAllianceTechData(); loadAllianceBase(); loadAllianceBanner(); loadAllianceMembers(); loadAllianceMessages(); loadAllianceChronicle(); loadAllianceWars(); loadAllianceDominance(); loadAllianceAdminSettings(); loadAllianceDonationRanking(); }
     if (tab === 'karte'){ loadPlayersInSystem(); }
@@ -80759,6 +80776,59 @@ document.addEventListener('keydown',event=>{
     const fallback=document.getElementById(domain==='defense'?'defenseCompareTitle':'buildingCompareTitle')||document.getElementById(domain==='defense'?'tab-verteidigung':'tab-basis');
     (pick||fallback)?.focus({preventScroll:true});
   }
+
+  // Die Kontowahl und die Sendesperre müssen auch bei einem neuen Render-Takt erhalten bleiben.
+  (function richteKontoloeschungEin(){
+    const deleteDetails = document.getElementById('deleteOwnAccount');
+    const deleteForm = document.getElementById('deleteOwnForm');
+    const deletePw = document.getElementById('deleteOwnPassword');
+    const deleteCheck = document.getElementById('deleteOwnConfirm');
+    const deleteError = document.getElementById('deleteOwnError');
+    const deleteSubmit = document.getElementById('deleteOwnSubmit');
+    const deleteCancel = document.getElementById('deleteOwnCancel');
+    let deleteFor = '', deleting = false;
+    function refreshDeleteForm(){
+      deleteSubmit.disabled = deleting || !deleteFor || !deleteCheck.checked || !deletePw.value;
+      deleteCancel.disabled = deleting;
+    }
+    deleteDetails.ontoggle = () => {
+      deleteFor = deleteDetails.open ? accountUsername : '';
+      document.getElementById('deleteOwnName').textContent = deleteFor;
+      deleteForm.reset();
+      deleteError.textContent = '';
+      refreshDeleteForm();
+    };
+    deleteCancel.onclick = () => { deleteDetails.open = false; };
+    deleteForm.oninput = refreshDeleteForm;
+    deleteForm.onsubmit = async event => {
+      event.preventDefault();
+      if (deleting || !deleteFor || !deleteDetails.open || !deleteCheck.checked || !deletePw.value) return;
+      if (deleteFor !== accountUsername) { deleteDetails.open = false; return; }
+      deleting = true;
+      refreshDeleteForm();
+      deleteError.textContent = '';
+      const body = JSON.stringify({ username: deleteFor, password: deletePw.value, bestaetigt: true });
+      deleteForm.reset();
+      try {
+        const res = await backendFetch('/konto/selbst-loeschen', { method:'POST', headers:{'Content-Type':'application/json'}, body });
+        const data = await res.json();
+        if (!res.ok || !data.ok || !Number.isFinite(data.ab)){
+          deleteError.textContent = k7t(data.error || 'Löschung fehlgeschlagen.');
+          return;
+        }
+        saveConflictDetected = true;
+        sitzungAktiv = false;
+        authToken = null;
+        try { localStorage.removeItem(TOKEN_KEY); } catch(e){}
+        deleteDetails.open = false;
+        showConflictOverlay('loeschung');
+        document.getElementById('conflictOverlayText').textContent =
+          k7t('Konto und Spielstand werden ab diesem Zeitpunkt endgültig gelöscht. Bis dahin kann der Betreiber die Löschung zurücknehmen.') +
+          ' ' + new Date(data.ab).toLocaleString(K7_LANGUAGE);
+      } catch(e){ deleteError.textContent = k7t("Server nicht erreichbar."); }
+      finally { deleting = false; refreshDeleteForm(); }
+    };
+  })();
 
   function render(){
     renderK7Ideas();
@@ -85684,6 +85754,8 @@ document.addEventListener('keydown',event=>{
       const show = useBackend();
       sessionBox.style.display = show ? 'block' : 'none';
       sessionTitle.style.display = show ? '' : 'none';
+      const ownDeletion = document.getElementById('deleteOwnAccount');
+      ownDeletion.hidden = !show || !accountUsername || accountUsername.toLowerCase() === 'gamegeeeeek';
       const lastEl = document.getElementById('lastLoginText');
       if (lastEl && show){
         // Kein Wert = Server ohne dieses Feld (älteres Backend) oder Anmeldung noch aus der Zeit vor
